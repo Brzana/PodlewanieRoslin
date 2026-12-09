@@ -92,5 +92,6 @@ mid-run, which also aborts the pump):
 ## Manual check (Serial Monitor, 115200 baud)
 
 Type `{"cmd":"status"}` and press Send (Newline) — the controller answers
-with one status line. Hold the encoder button to run the pump manually;
+with one status line. Hold the encoder button to run the pump manually (stops after 60 s per hold,
+`MANUAL_MAX_MS`; release and press again to continue);
 send `{"cmd":"water","ms":5000}` to run it for 5 s from the keyboard.

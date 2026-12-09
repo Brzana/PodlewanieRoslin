@@ -59,7 +59,7 @@ in any conflict between docs or code, that file wins.
 ### android/ (active — BLE to the HM-10, run in `android/`)
 
 - Build: `./gradlew assembleDebug` (on Windows: `gradlew.bat`)
-- Unit tests: `./gradlew testDebugUnitTest`
+- Unit tests: none yet (no `android/app/src/test`); `./gradlew testDebugUnitTest` currently has nothing to run
 - Requires JDK 17 (AGP 8.x). No radio library — plain `android.bluetooth`
   APIs (`BlePumpController.kt` + `MainActivity.kt`).
 - BLE is a runtime permission, not a manifest-only one: Android 12+ needs

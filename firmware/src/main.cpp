@@ -73,6 +73,16 @@ bool isWaterPresent() { return (PINE & (1 << PINE3)) == 0; }
 
 bool isButtonPressed() { return digitalRead(PIN_ENC_SW) == LOW; }
 
+// Actual relay state, written only by setPump(). Status replies report this,
+// so "pumping" always matches what the relay is doing.
+static bool relayIsOn = false;
+
+// Manual run (encoder button held) is capped at MANUAL_MAX_MS per hold:
+// after the cap the pump stays off until the button is released.
+static bool manualHeld = false;
+static bool manualLocked = false;
+static unsigned long manualSince = 0;
+
 // Single choke point for the pump. Enforces the dry-run interlock:
 // the pump can never be ON while the tank is empty, no matter who asks.
 // R1: relay driven via AVR register. PIN_RELAY = 7 = PH4; the level still
@@ -84,8 +94,12 @@ bool setPump(bool wantOn) {
     } else {
         PORTH |= (1 << PH4);  // drive PH4 high
     }
+    relayIsOn = allowed;
     return allowed;
 }
+
+// What the encoder button currently asks for (respects the manual cap).
+bool manualWanted() { return isButtonPressed() && !manualLocked; }
 
 // --- Status output -------------------------------------------------------
 
@@ -177,11 +191,13 @@ static void handleCommandLine(const char* line, unsigned long now, Stream& reply
     if (strstr(line, "\"cmd\"") == nullptr) return;  // not a command, ignore
     if (strstr(line, "\"stop\"") != nullptr) {
         pumpDeadline = 0;
-        sendStatusOn(reply, false, 0);
+        // Cancels only the timed run; a held encoder button still runs the pump.
+        bool on = setPump(manualWanted());
+        sendStatusOn(reply, on, 0);
         return;
     }
     if (strstr(line, "\"status\"") != nullptr) {
-        sendStatusOn(reply, isWaterPresent() && pumpDeadline != 0, timedMsLeft(now));
+        sendStatusOn(reply, relayIsOn, timedMsLeft(now));
         return;
     }
     if (strstr(line, "\"water\"") != nullptr) {
@@ -288,9 +304,20 @@ void loop() {
     }
 
     // Manual verification behaviour (hardware doc ch. 5): pump runs while the
-    // encoder button is held AND water is present.
+    // encoder button is held AND water is present, for at most MANUAL_MAX_MS
+    // per hold (stuck-button protection; the float only guards dry-run).
     // TODO: replace with menu/auto logic; keep setPump() as the choke point.
-    bool pumpOn = setPump(isButtonPressed() || timedActive);
+    if (!isButtonPressed()) {
+        manualHeld = false;
+        manualLocked = false;
+    } else if (!manualHeld) {
+        manualHeld = true;
+        manualSince = now;
+    } else if (!manualLocked && now - manualSince >= MANUAL_MAX_MS) {
+        manualLocked = true;
+        Serial.println(F("# reczny przebieg przerwany: limit MANUAL_MAX_MS"));
+    }
+    bool pumpOn = setPump(manualWanted() || timedActive);
 
     static unsigned long lastLcd = 0;
     static unsigned long lastSerial = 0;
