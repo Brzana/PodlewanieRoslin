@@ -21,6 +21,7 @@ is the power hub).
 | Pin 11 | (Optional) buzzer `+` | — | `OUTPUT` | Reserved, not mounted |
 | Pin 18 (TX1) | HM-10 / AT-09 | `RXD` | UART `Serial1` @ `BT_BAUD` | **Via voltage divider** (Mega 5 V → module 3.3 V) |
 | Pin 19 (RX1) | HM-10 / AT-09 | `TXD` | UART `Serial1` @ `BT_BAUD` | Direct (3.3 V reads as `HIGH`) |
+| Pin 8 (optional) | HM-10 / AT-09 | `EN/KEY` | `OUTPUT`, only for AT mode | Leave unconnected in run mode (`PIN_BT_KEY`, unused by firmware) |
 | Pin 20 (SDA) | LCD 1602 I2C | `SDA` | I2C data | Address `0x27` (fallback `0x3F`) |
 | Pin 21 (SCL) | LCD 1602 I2C | `SCL` | I2C clock | Contrast via pot on I2C backpack |
 | Pin A0 | Soil sensor LM393 | `AO` | Analog input (10-bit, 0–1023) | `DO` unused; inverted: dry ≈ 950–1023, wet ≈ 300–450 |

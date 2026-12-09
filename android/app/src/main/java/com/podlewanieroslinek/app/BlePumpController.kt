@@ -78,6 +78,13 @@ class BlePumpController(private val appContext: Context) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    // BLE callbacks arrive on Binder threads. Every touch of the GATT op queue,
+    // the pending line buffer and the device list hops to the main dispatcher,
+    // so that state is only ever accessed from one thread.
+    private fun onMain(block: () -> Unit) {
+        scope.launch { block() }
+    }
+
     private val _link = MutableStateFlow(LinkState.DISCONNECTED)
     val link: StateFlow<LinkState> = _link.asStateFlow()
 
@@ -118,9 +125,12 @@ class BlePumpController(private val appContext: Context) {
             val name = try { dev.name } catch (_: SecurityException) { null }
                 ?: result.scanRecord?.deviceName
                 ?: "(bez nazwy)"
-            seen[addr] = BleDeviceItem(name, addr, result.rssi)
-            _devices.value = seen.values.sortedByDescending { isMatch(it) }
-            if (isMatch(seen[addr]!!)) appendLog("# znaleziono: $name [$addr]")
+            val item = BleDeviceItem(name, addr, result.rssi)
+            onMain {
+                seen[addr] = item
+                _devices.value = seen.values.sortedByDescending { isMatch(it) }
+                if (isMatch(item)) appendLog("# znaleziono: $name [$addr]")
+            }
         }
     }
 
@@ -185,45 +195,51 @@ class BlePumpController(private val appContext: Context) {
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) {
-            if (newState == BluetoothProfile.STATE_CONNECTED) {
-                appendLog("# GATT połączony, szukam 0xFFE0…")
-                g.discoverServices()
-            } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                if (_link.value != LinkState.DISCONNECTED) {
-                    appendLog("# GATT rozłączony (status=$status)")
+            onMain {
+                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    appendLog("# GATT połączony, szukam 0xFFE0…")
+                    g.discoverServices()
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (_link.value != LinkState.DISCONNECTED) {
+                        appendLog("# GATT rozłączony (status=$status)")
+                    }
+                    closeQuietly()
+                    _link.value = LinkState.DISCONNECTED
                 }
-                closeQuietly()
-                _link.value = LinkState.DISCONNECTED
             }
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) {
-            if (status != BluetoothGatt.GATT_SUCCESS) {
-                _link.value = LinkState.ERROR
-                appendLog("# discoverServices: status=$status")
-                return
+            onMain {
+                if (status != BluetoothGatt.GATT_SUCCESS) {
+                    _link.value = LinkState.ERROR
+                    appendLog("# discoverServices: status=$status")
+                    return@onMain
+                }
+                val svc = g.getService(SERVICE_UUID)
+                val ch = svc?.getCharacteristic(CHAR_UUID)
+                if (ch == null) {
+                    _link.value = LinkState.ERROR
+                    appendLog("# brak serwisu 0xFFE0/0xFFE1 (zły moduł?)")
+                    return@onMain
+                }
+                uartChar = ch
+                _link.value = LinkState.CONNECTED
+                appendLog("# połączono (FFE0/FFE1)")
+                enqueue(GattOp.EnableNotify)
+                sendStatus()
             }
-            val svc = g.getService(SERVICE_UUID)
-            val ch = svc?.getCharacteristic(CHAR_UUID)
-            if (ch == null) {
-                _link.value = LinkState.ERROR
-                appendLog("# brak serwisu 0xFFE0/0xFFE1 (zły moduł?)")
-                return
-            }
-            uartChar = ch
-            _link.value = LinkState.CONNECTED
-            appendLog("# połączono (FFE0/FFE1)")
-            enqueue(GattOp.EnableNotify)
-            sendStatus()
         }
 
         override fun onDescriptorWrite(
             g: BluetoothGatt, d: BluetoothGattDescriptor, status: Int,
         ) {
-            opInFlight = false
-            if (opQueue.firstOrNull() is GattOp.EnableNotify) opQueue.removeFirst()
-            if (status != BluetoothGatt.GATT_SUCCESS) appendLog("# CCC: status=$status")
-            pumpQueue()
+            onMain {
+                opInFlight = false
+                if (opQueue.firstOrNull() is GattOp.EnableNotify) opQueue.removeFirst()
+                if (status != BluetoothGatt.GATT_SUCCESS) appendLog("# CCC: status=$status")
+                pumpQueue()
+            }
         }
 
         @Deprecated("deprecated in API 33, still used below it")
@@ -231,7 +247,7 @@ class BlePumpController(private val appContext: Context) {
             g: BluetoothGatt, c: BluetoothGattCharacteristic,
         ) {
             @Suppress("DEPRECATION")
-            onBytes(c.value ?: return)
+            onBytes(c.value ?: return)  // onBytes hops to the main thread
         }
 
         override fun onCharacteristicChanged(
@@ -244,20 +260,24 @@ class BlePumpController(private val appContext: Context) {
         override fun onCharacteristicWrite(
             g: BluetoothGatt, c: BluetoothGattCharacteristic, status: Int,
         ) {
-            opInFlight = false
-            if (opQueue.firstOrNull() is GattOp.Write) opQueue.removeFirst()
-            if (status != BluetoothGatt.GATT_SUCCESS) appendLog("# write: status=$status")
-            pumpQueue()
+            onMain {
+                opInFlight = false
+                if (opQueue.firstOrNull() is GattOp.Write) opQueue.removeFirst()
+                if (status != BluetoothGatt.GATT_SUCCESS) appendLog("# write: status=$status")
+                pumpQueue()
+            }
         }
 
         private fun onBytes(bytes: ByteArray) {
-            pending.append(String(bytes, Charsets.US_ASCII))
-            var idx = pending.indexOf("\n")
-            while (idx >= 0) {
-                val line = pending.substring(0, idx).trimEnd('\r').trim()
-                pending.delete(0, idx + 1)
-                if (line.isNotEmpty()) onLine(line)
-                idx = pending.indexOf("\n")
+            onMain {
+                pending.append(String(bytes, Charsets.US_ASCII))
+                var idx = pending.indexOf("\n")
+                while (idx >= 0) {
+                    val line = pending.substring(0, idx).trimEnd('\r').trim()
+                    pending.delete(0, idx + 1)
+                    if (line.isNotEmpty()) onLine(line)
+                    idx = pending.indexOf("\n")
+                }
             }
         }
     }

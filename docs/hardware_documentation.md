@@ -205,7 +205,8 @@ void loop() {
 
 1. Baud pracy UART: **`9600`** — taki sam ustaw w `config.h` (`BT_BAUD`).
 2. Tryb: peripheral/slave (`AT+ROLE0`), nazwa rozgłaszana: **`RoslinkiPump`**
-   (`AT+NAME=RoslinkiPump`). Aplikacje filtrują po usłudze `0xFFE0` i nazwie.
+   (`AT+NAME=RoslinkiPump`). Aplikacje szukają urządzenia po nazwie (fragment
+   `Roslinki`, bo klony nie zawsze rozgłaszają `0xFFE0`); usługę `0xFFE0` sprawdzają po połączeniu.
 3. Serwis i charakterystyka są **narzucone przez firmware modułu** i nie do
    zmiany: serwis **`0xFFE0`**, charakterystyka **`0xFFE1`** (transparentny
    UART: zapis → `RXD`, powiadomienia ← `TXD`). Patrz `docs/ble-protocol.md.

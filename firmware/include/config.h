@@ -30,3 +30,4 @@
 // --- Command line (shared parser for USB Serial and BLE Serial1) ---
 #define USB_LINE_MAX 160     // longest accepted command line, incl. '\0'
 #define USB_MAX_WATER_MS 600000L  // single "water" run cap: 10 min
+#define MANUAL_MAX_MS 60000UL     // encoder-button hold: pump cap per hold, 60 s
